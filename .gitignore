@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Đóng gói
+build/
+dist/
+*.exe
+*.rar
+*.zip
+
+# ffmpeg: ứng dụng tự tải khi chạy
+ffmpeg/
+
+# Phiên đăng nhập, dữ liệu cá nhân
+cookies*.txt
+.env
+.claude/
+
+# Bản 1 (cũ), chỉ giữ trên máy
+/simple_downloader_gui.py
+/simple_downloader_gui.spec
+/creat_file_exe.bat
