@@ -20,6 +20,11 @@ Dán link, tải về bằng nhiều luồng song song: video mạng xã hội, 
 Dữ liệu nằm ở `%LOCALAPPDATA%\SimpleDownloader`. File `cookies.txt` trong đó là phiên đăng nhập
 của bạn, không mã hoá: đừng gửi cho ai. Xoá bằng menu *Đăng nhập trang web → Xoá đăng nhập đã lưu*.
 
+## Video chỉ có tiếng, không có hình
+
+Bản nét nhất của nhiều trang dùng kiểu nén AV1/VP9 mà điện thoại, TV hay trình phát cũ không đọc được. Ô **Dễ xem (H.264)**
+(bật sẵn) tự chuyển các video này sang H.264 sau khi tải, giữ nguyên độ phân giải. Bỏ chọn nếu muốn giữ file gốc và xong nhanh hơn.
+
 ## Khi một link không tải được
 
 1. Bấm **Cập nhật bộ tải** (ứng dụng cũng tự kiểm tra mỗi ngày).

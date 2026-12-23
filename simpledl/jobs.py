@@ -15,9 +15,16 @@ from .engine import Download, LinkExpired
 
 JOBS_FILE = os.path.join(DATA, "jobs.json")
 WAIT, RUN, DONE, PAUSED, ERROR = "Chờ", "Đang tải", "Hoàn tất", "Tạm dừng", "Lỗi"
-SAVED = ("id", "url", "folder", "quality", "subs", "embed", "item", "title", "status", "done", "size",
+SAVED = ("id", "url", "folder", "quality", "subs", "embed", "compat", "item", "title", "status", "done", "size",
          "file", "message", "connections")
 MAX_ENTRIES = 200
+# Nhiều điện thoại, TV và trình phát không đọc được các kiểu nén này: chỉ nghe tiếng, không thấy hình
+HARD_TO_PLAY = ("av1", "vp9", "vp8", "hevc")
+# Thử lần lượt; bản ffmpeg ứng dụng tự tải không có libx264 nên cuối cùng dùng bộ mã hoá của Windows
+H264 = (("h264_nvenc", "-preset", "p5", "-cq", "27", "-b:v", "0"), ("h264_qsv", "-global_quality", "23"),
+        ("h264_amf", "-rc", "cqp", "-qp_i", "22", "-qp_p", "24"), ("libx264", "-preset", "veryfast", "-crf", "21"),
+        ("h264_mf", "-rate_control", "quality", "-quality", "75"))
+_convert_lock = threading.Lock()  # mỗi lúc một video để không quá tải máy
 
 
 class Job:
@@ -26,6 +33,7 @@ class Job:
         self.url = self.folder = self.title = self.file = self.message = ""
         self.quality, self.subs, self.embed, self.item = "best", False, False, None
         self.status, self.done, self.size, self.connections = WAIT, 0, None, 8
+        self.compat = True
         self.__dict__.update(kw)
         self.speed, self.segments = 0, []
         self.stop, self.thread, self.removed = threading.Event(), None, False
@@ -177,7 +185,7 @@ class Task:
         for i, e in enumerate(entries[:MAX_ENTRIES], 1):
             link = e.get("_type") in ("url", "url_transparent")
             new = Job(url=e["url"] if link else j.url, item=None if link else i, folder=j.folder,
-                      quality=j.quality, subs=j.subs, embed=j.embed, connections=j.connections,
+                      quality=j.quality, subs=j.subs, embed=j.embed, compat=j.compat, connections=j.connections,
                       title=e.get("title") or f"{info.get('title') or j.url} #{i}")
             with self.m.lock:
                 self.m.jobs.append(new)
@@ -242,7 +250,9 @@ class Task:
             out = self.merge(paths)
         else:
             out = paths[0]
-        self.check_media(out)
+        streams = self.check_media(out)
+        if j.compat and not audio_only:
+            out = self.to_h264(out, streams)
         ext = os.path.splitext(out)[1]
         srt = self.subtitles(info_path, info) if j.subs and not audio_only else None
         if srt and j.embed and ext == ".mp4":
@@ -324,7 +334,7 @@ class Task:
         raise DownloadError("yt-dlp không tạo ra file nào")
 
     # ---- hậu kỳ ----
-    def ff(self, out, *args):
+    def ff(self, out, *args, on_wait=lambda: None):
         """Chạy ffmpeg ghi ra `out`, chỉ đổi tên khi thành công."""
         root, ext = os.path.splitext(out)
         tmp = root + ".tmp" + ext
@@ -335,6 +345,7 @@ class Task:
                 err = p.communicate(timeout=0.2)[1]
                 break
             except subprocess.TimeoutExpired:
+                on_wait()
                 if self.stop.is_set():
                     p.kill()
                     p.communicate()
@@ -351,6 +362,46 @@ class Task:
         if not re.search(rb"Stream #\d+.*(Video|Audio):", p.stderr):
             os.remove(path)
             raise DownloadError("File tải về không phải video/âm thanh hợp lệ")
+        return p.stderr.decode("utf-8", "replace")
+
+    def to_h264(self, path, streams):
+        """Đổi AV1/VP9/HEVC sang H.264, giữ độ phân giải. Không đổi được thì giữ file gốc."""
+        m = re.search(r"Stream #\d+.*Video: (\w+).*", streams)
+        if not m or m[1] not in HARD_TO_PLAY:
+            return path
+        if re.search(r"smpte2084|arib-std-b67", m[0]):
+            self.warning = f"Video HDR ({m[1].upper()}) giữ nguyên, trình phát cũ có thể không hiện hình"
+            return path
+        t = re.search(r"Duration: (\d+):(\d+):(\d+)", streams)
+        total = int(t[1]) * 3600 + int(t[2]) * 60 + int(t[3]) if t else 0
+        audio = ["copy"] if re.search(r"Audio: (aac|mp3)\b", streams) else ["aac", "-b:a", "192k"]
+        log = os.path.join(self.j.tmp, "progress.txt")
+
+        def show():
+            pct = ""
+            try:
+                with open(log, encoding="utf-8", errors="replace") as f:
+                    done = re.findall(r"out_time_us=(\d+)", f.read())
+                pct = f" {min(99, int(done[-1]) / 10000 / total):.0f}%" if done and total else ""
+            except OSError:
+                pass
+            self.notify(f"Đang chuyển {m[1].upper()} sang H.264...{pct}")
+        self.notify("Chờ chuyển sang H.264...")
+        while not _convert_lock.acquire(timeout=0.2):
+            if self.stop.is_set():
+                raise Stopped
+        try:
+            for codec, *opts in H264:
+                try:
+                    return self.ff(os.path.join(self.j.tmp, "h264.mp4"), "-progress", log, "-i", path,
+                                   "-map", "0:v:0", "-map", "0:a?", "-c:v", codec, *opts, "-pix_fmt", "nv12",
+                                   "-c:a", *audio, "-movflags", "+faststart", on_wait=show)
+                except DownloadError:
+                    continue  # máy không có phần cứng hoặc ffmpeg không có bộ mã hoá này
+        finally:
+            _convert_lock.release()
+        self.warning = f"Không chuyển được sang H.264, giữ bản {m[1].upper()}: trình phát cũ có thể không hiện hình"
+        return path
 
     def merge(self, paths):
         self.notify("Đang ghép hình và tiếng...")

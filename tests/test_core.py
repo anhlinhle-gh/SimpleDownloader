@@ -3,6 +3,8 @@ import hashlib
 import os
 import random
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -13,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from simpledl import engine, extract  # noqa: E402
 from simpledl.common import DownloadError, Stopped, clean_name  # noqa: E402
+from simpledl import jobs  # noqa: E402
 from simpledl.jobs import parse_cookies  # noqa: E402
 
 BLOB = random.Random(1).randbytes(24 * 1024 * 1024 + 123)
@@ -184,6 +187,62 @@ class ExtractTest(unittest.TestCase):
         got = parse_cookies('tt="a b"; Domain=.tiktok.com; Path=/; Secure; Expires=1799999999; q=1=2; Domain=.t.com; Path=/x')
         self.assertEqual([(c["name"], c["value"], c["domain"], c["path"]) for c in got],
                          [("tt", "a b", ".tiktok.com", "/"), ("q", "1=2", ".t.com", "/x")])
+
+
+FFMPEG = next((p for p in (os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ffmpeg", "ffmpeg.exe"),
+                           shutil.which("ffmpeg")) if p and os.path.exists(p)), None)
+
+
+@unittest.skipUnless(FFMPEG, "cần ffmpeg")
+class CompatTest(unittest.TestCase):
+    """Video khó phát phải thành H.264 cùng độ phân giải, hoặc giữ nguyên kèm cảnh báo."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        job = jobs.Job(folder=d.name)
+        os.makedirs(job.tmp)
+        self.task = jobs.Task(None, job)
+        old = jobs.tools._cache.get("ffmpeg")
+        jobs.tools._cache["ffmpeg"] = FFMPEG
+        self.addCleanup(lambda: jobs.tools._cache.__setitem__("ffmpeg", old) if old else jobs.tools._cache.pop("ffmpeg"))
+
+    def make(self, name, *codec):
+        path = os.path.join(self.task.j.tmp, name)
+        subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc=s=360x640:d=2:r=30", "-f", "lavfi", "-i",
+                        "sine=d=2", *codec, path], check=True)
+        return path
+
+    def convert(self, path):
+        out = self.task.to_h264(path, self.task.check_media(path))
+        return out, self.task.check_media(out)
+
+    def test_vp9_opus_to_h264_aac(self):
+        out, s = self.convert(self.make("a.webm", "-c:v", "libvpx-vp9", "-cpu-used", "8", "-c:a", "libopus"))
+        self.assertTrue(out.endswith(".mp4"))
+        self.assertRegex(s, r"Video: h264.*360x640")
+        self.assertIn("Audio: aac", s)
+        self.assertIn("Duration: 00:00:02", s)
+
+    def test_h264_untouched(self):
+        src = self.make("b.mp4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac")
+        self.assertEqual(self.convert(src)[0], src)
+
+    def test_each_encoder_or_fallback(self):
+        src, all_, ok = self.make("c.webm", "-c:v", "libvpx-vp9", "-cpu-used", "8", "-c:a", "libopus"), jobs.H264, []
+        self.addCleanup(setattr, jobs, "H264", all_)
+        for enc in all_:
+            jobs.H264, self.task.warning = (enc,), ""
+            out, s = self.convert(src)
+            if out == src:
+                self.assertIn("Không chuyển được", self.task.warning)
+            else:
+                self.assertRegex(s, r"Video: h264.*yuv420p.*360x640")
+                ok.append(enc[0])
+        self.assertTrue(ok)
+        print("encoders:", ok)
+        jobs.H264 = (("khong_ton_tai",),)
+        self.assertEqual(self.convert(src)[0], src)
 
 
 if __name__ == "__main__":

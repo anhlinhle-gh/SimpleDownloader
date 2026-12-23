@@ -32,7 +32,7 @@ class App(tk.Tk):
         self.title(f"Simple Downloader {__version__}")
         self.scale = self.winfo_fpixels("1i") / 96
         self.geometry(f"{self.px(980)}x{self.px(640)}")
-        self.minsize(self.px(820), self.px(520))
+        self.minsize(self.px(880), self.px(520))
         self.configure(bg=BG)
         self.style()
         self.build()
@@ -116,8 +116,10 @@ class App(tk.Tk):
             side="left", padx=(p(16), p(6)))
         self.embed_box = ttk.Checkbutton(o2, text="Nhúng vào video", variable=self.embed)
         self.embed_box.pack(side="left")
+        self.compat = tk.BooleanVar(value=self.cfg["compat"])
+        ttk.Checkbutton(o2, text="Dễ xem (H.264)", variable=self.compat).pack(side="left", padx=(p(10), 0))
         self.sync()
-        login = ttk.Menubutton(o2, text="Đăng nhập trang web")
+        login = ttk.Menubutton(opt, text="Đăng nhập trang web")
         menu = tk.Menu(login, tearoff=False, font=("Segoe UI", 10))
         for name, url in SITES:
             menu.add_command(label=name, command=lambda u=url: self.login(u))
@@ -125,7 +127,7 @@ class App(tk.Tk):
         menu.add_separator()
         menu.add_command(label="Xoá đăng nhập đã lưu", command=self.forget)
         login["menu"] = menu
-        login.pack(side="right")
+        login.grid(row=0, column=4, padx=(p(6), 0))
 
         box = ttk.Frame(root)
         box.grid(sticky="nsew")
@@ -184,7 +186,7 @@ class App(tk.Tk):
             return v
         self.cfg.update(folder=self.folder.get().strip(), quality=QUALITIES[self.quality.current()][1],
                         connections=num(self.conns, 1, 32, 8), parallel=num(self.parallel, 1, 10, 3),
-                        subs=self.subs.get(), embed=self.embed.get())
+                        subs=self.subs.get(), embed=self.embed.get(), compat=self.compat.get())
         self.cfg.save()
 
     def choose(self):
@@ -217,7 +219,8 @@ class App(tk.Tk):
         for u in dict.fromkeys(urls):
             if u not in busy:
                 self.manager.add(u, folder=folder, quality=self.cfg["quality"], subs=self.cfg["subs"],
-                                 embed=self.cfg["embed"], connections=self.cfg["connections"])
+                                 embed=self.cfg["embed"], compat=self.cfg["compat"],
+                                 connections=self.cfg["connections"])
         self.urls.delete("1.0", "end")
 
     def check_clipboard(self, e):

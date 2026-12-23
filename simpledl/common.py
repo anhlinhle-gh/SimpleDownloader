@@ -50,7 +50,7 @@ class Config(dict):
     DEFAULTS = {
         "folder": os.path.join(os.path.expanduser("~"), "Downloads"),
         "connections": 8, "parallel": 3, "quality": "best",
-        "subs": False, "embed": False, "clipboard": True, "last_update": 0,
+        "subs": False, "embed": False, "compat": True, "clipboard": True, "last_update": 0,
     }
 
     def __init__(self):
